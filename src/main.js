@@ -1,229 +1,67 @@
 import './style.css';
-import { COLOR_GROUPS, SETTINGS } from './catalog.js';
-import { supabase, supabaseConfigured } from './supabase.js';
-
-const app = document.querySelector('#app');
-let currentSlug = null;
-let currentCategory = 'streetwear';
-let liveGroups = structuredClone(COLOR_GROUPS);
-const selectedSizes = new Map();
-
-const groupBySlug = (slug) => liveGroups.find(g => g.slug === slug);
-const asset = (path) => path ? (/^https?:\/\//.test(path) ? path : `${import.meta.env.BASE_URL}${path.replace(/^\//, '')}`) : '';
-
-async function loadCatalog(){
-  if (!supabaseConfigured || !supabase) return;
-  const { data, error } = await supabase
-    .from('catalog_products')
-    .select('*')
-    .order('sort_order', { ascending: true })
-    .order('created_at', { ascending: false });
-  if (error) {
-    console.warn('No se pudo cargar Supabase:', error.message);
-    return;
+import {COLOR_GROUPS,SETTINGS,esc,isNew,price,safePhoto} from './catalog.js';
+import {supabase,supabaseConfigured} from './supabase.js';
+const app=document.querySelector('#app'), cacheKey='legacy-public-v2', cartKey='legacy-cart-v2';
+let products=[],category='all',color='all',query='',newOnly=false,limit=12,view='home',error='',loading=true;
+let cart=[];try{cart=JSON.parse(localStorage.getItem(cartKey)||'[]');if(!Array.isArray(cart))cart=[]}catch{}
+const selections=new Map();
+const colors=new Map(COLOR_GROUPS.map(g=>[g.slug,g]));
+const label=p=>p.name||'Modelo '+p.id.slice(0,8);
+const code=p=>p.code||p.id.slice(0,8);
+const money=n=>'S/ '+n.toFixed(2);
+function clean(data){return data.filter(p=>colors.has(p.color_slug)&&!p.deleted_at)}
+function saveCart(){try{localStorage.setItem(cartKey,JSON.stringify(cart))}catch{}}
+function count(){return cart.reduce((n,p)=>n+p.qty,0)}
+async function load(){
+ loading=true;error='';render();
+ try{
+  if(!supabaseConfigured)throw Error('Catálogo temporalmente desconectado.');
+  const all=[];
+  for(let start=0;;start+=200){
+   const {data,error}=await supabase.from('catalog_products').select('*').order('created_at',{ascending:false}).order('id').range(start,start+199);
+   if(error)throw error;all.push(...data);if(data.length<200)break;
   }
-  liveGroups = COLOR_GROUPS.map(group => ({
-    ...group,
-    models: (data || [])
-      .filter(p => p.color_slug === group.slug)
-      .map(p => ({
-        id: p.id,
-        front: p.front_url || '',
-        back: p.back_url || '',
-        sizes: p.sizes || [],
-        stock: p.stock !== false,
-        category: p.category || 'streetwear'
-      }))
-  }));
+  products=clean(all);
+  try{localStorage.setItem(cacheKey,JSON.stringify({date:Date.now(),products}))}catch{}
+ }catch(e){
+  error='No pudimos actualizar el catálogo. Reintenta en unos minutos.';
+  try{const snapshot=JSON.parse(localStorage.getItem(cacheKey)||'null');if(snapshot&&Array.isArray(snapshot.products)){products=clean(snapshot.products);error='Mostrando el último catálogo guardado en este dispositivo. Confirma disponibilidad por WhatsApp.'}}catch{}
+ }finally{loading=false;render()}
 }
-
-function photo(path, label, group){
-  if (!path) {
-    return `<div class="photo placeholder"><span>${label}</span><small>Imagen no disponible</small></div>`;
-  }
-  return `<button class="photo" data-zoom="${asset(path)}" data-label="${label}" data-color="${group.color}" type="button">
-    <img src="${asset(path)}" alt="Polo ${group.color} - ${label}" loading="lazy">
-    <span class="photoTag">${label}</span>
-  </button>`;
+function photo(p,side){const full=safePhoto(p[side+'_url']||'');if(!p[side+'_url']||!full)return '<div class="photo placeholder">Sin foto</div>';const thumb=safePhoto(p[side+'_thumb_url']||p[side+'_url']);return '<button class="photo" data-zoom="'+esc(full)+'" type="button"><img src="'+esc(thumb)+'" alt="'+esc(label(p)+' '+(side==='front'?'frente':'espalda'))+'" loading="lazy" decoding="async"><span class="photoTag">'+(side==='front'?'Frente':'Espalda')+'</span></button>'}
+function card(p){const id=esc(p.id),sizes=p.sizes||[],selected=selections.get(p.id)||'';return '<article class="modelCard"><div class="photoPair">'+photo(p,'front')+photo(p,'back')+(isNew(p)?'<span class="newTag">NUEVO</span>':'')+'</div><div class="modelBody"><h3>'+esc(label(p))+'</h3><small>'+esc(colors.get(p.color_slug).color)+' · '+esc(code(p))+'</small><div class="priceLine"><strong>S/30</strong><span class="availability '+(p.stock?'available':'soldout')+'">'+(p.stock?'Disponible':'Agotado')+'</span></div><div class="sizes">'+sizes.map(s=>'<button class="sizeBtn '+(selected===s?'active':'')+'" data-id="'+id+'" data-size="'+esc(s)+'">'+esc(s)+'</button>').join('')+'</div><button class="whatsappBtn" data-add="'+id+'" '+(!p.stock||!sizes.length?'disabled':'')+'>Agregar al pedido</button><button class="shareBtn" data-share="'+id+'">Compartir modelo</button></div></article>'}
+function filtered(){const q=query.trim().toLowerCase();return products.filter(p=>(category==='all'||(p.category||'streetwear')===category)&&(color==='all'||p.color_slug===color)&&(!newOnly||isNew(p))&&(!q||[label(p),code(p),colors.get(p.color_slug).color,p.category].some(v=>String(v||'').toLowerCase().includes(q))))}
+function renderList(){const el=document.querySelector('#model-list');if(!el)return;const list=filtered();el.innerHTML=list.slice(0,limit).map(card).join('')||'<p class="empty">'+(loading?'Cargando diseños…':error&&!products.length?'Catálogo temporalmente no disponible.':'No hay modelos con estos filtros.')+'</p>';document.querySelector('#more').hidden=list.length<=limit;document.querySelector('#results').textContent=list.length+' modelos'}
+function render(){
+ app.innerHTML='<header class="topbar"><div><div class="brand">LEGACY</div><div class="sub">STREETWEAR · VISTE CON IDENTIDAD</div></div><button class="backBtn" data-view="'+(view==='cart'?'home':'cart')+'">'+(view==='cart'?'‹ Catálogo':'Pedido ('+count()+')')+'</button></header><main class="shell">'+(view==='cart'?cartHTML():'<section class="hero compactHero"><p class="eyebrow">LEGACY STORE</p><h1>Tu estilo. Tus reglas.</h1><p>Elige tus diseños, colores y tallas.</p><div class="offerGrid"><div><b>S/30</b><small>1 polo</small></div><div><b>S/100</b><small>4 polos</small></div><div><b>S/288</b><small>12 polos</small></div></div><small>Envíos desde Pisco · Costo según destino</small></section><div class="catalogControls"><input id="search" type="search" placeholder="Buscar diseño, color o código" value="'+esc(query)+'"><div class="folderTabs">'+[['all','Todos'],['streetwear','Streetwear'],['anime','Anime']].map(([v,n])=>'<button data-category="'+v+'" class="'+(category===v?'active':'')+'">'+n+'</button>').join('')+'</div><div class="swatches"><button data-color="all" class="'+(color==='all'?'active':'')+'">Todos</button>'+COLOR_GROUPS.map(g=>'<button data-color="'+g.slug+'" class="'+(color===g.slug?'active':'')+'"><i style="background:'+g.hex+'"></i>'+g.color+'</button>').join('')+'</div><button class="secondaryBtn '+(newOnly?'selectedNew':'')+'" data-new>Últimos lanzamientos '+(newOnly?'✓':'')+'</button><button class="secondaryBtn" data-measures>Guía de tallas</button></div>'+(error?'<div class="setupNotice" role="status">'+esc(error)+' <button data-retry>Reintentar</button></div>':'')+'<p id="results" class="results"></p><section id="model-list" class="modelGrid"></section><button class="secondaryBtn moreBtn" id="more" data-more>Ver más modelos</button>')+'</main><div id="modal"></div><nav class="bottomNav"><button data-view="home">Catálogo</button><button data-view="cart">Mi pedido · '+count()+' · '+money(price(count()))+'</button></nav>';
+ renderList();const input=document.querySelector('#search');if(input)input.oninput=e=>{query=e.target.value;limit=12;renderList()};
 }
-
-function renderHome(category=currentCategory){
-  currentSlug = null;
-  currentCategory = category;
-  const categoryLabel = currentCategory === 'anime' ? 'ANIME' : 'STREETWEAR';
-  const animeItems = liveGroups.flatMap(group =>
-    group.models
-      .filter(m => (m.category || 'streetwear') === 'anime')
-      .map(model => ({ group, model }))
-  );
-
-  app.innerHTML = `
-    <header class="topbar">
-      <div><div class="brand">${SETTINGS.brand}</div><div class="sub">${SETTINGS.subtitle}</div></div>
-    </header>
-    <main class="shell">
-      <section class="hero compactHero">
-        <p class="eyebrow">CATÁLOGO LEGACY</p>
-        <h1>Elige una colección.</h1>
-        <p>${currentCategory === 'anime' ? 'Todos los diseños Anime disponibles en un solo lugar.' : 'Selecciona Streetwear y luego el color que quieres ver.'}</p>
-      </section>
-      <section class="categoryTabs" aria-label="Colecciones">
-        <button class="categoryTab ${currentCategory === 'streetwear' ? 'active' : ''}" data-category="streetwear" type="button">STREETWEAR</button>
-        <button class="categoryTab ${currentCategory === 'anime' ? 'active' : ''}" data-category="anime" type="button">ANIME</button>
-      </section>
-      ${!supabaseConfigured ? '<div class="setupNotice">Catálogo en modo local. El administrador puede conectar Supabase para cargar modelos directamente.</div>' : ''}
-      <div class="collectionLabel">${categoryLabel}</div>
-      ${currentCategory === 'anime' ? `
-        <section class="colorHeader animeHeader">
-          <h1>Anime</h1>
-          <p>${animeItems.length} ${animeItems.length === 1 ? 'modelo disponible' : 'modelos disponibles'}</p>
-        </section>
-        <section class="modelGrid">
-          ${animeItems.map(({group, model}) => modelCard(group, model)).join('') || '<p class="empty">Aún no hay modelos Anime cargados.</p>'}
-        </section>
-      ` : `
-        <section class="colorGrid">
-          ${liveGroups.map(g => {
-            const count = g.models.filter(m => (m.category || 'streetwear') === 'streetwear').length;
-            return `
-            <button class="colorCard color-${g.slug}" data-color-open="${g.slug}" type="button">
-              <div class="colorVisual"><span class="teeGlyph">T</span></div>
-              <div class="colorInfo">
-                <strong>${g.color}</strong>
-                <span>${count} ${count === 1 ? 'modelo' : 'modelos'}</span>
-              </div>
-              <span class="arrow">›</span>
-            </button>`;
-          }).join('')}
-        </section>
-        <p class="homeNote">Toca un color para ver los modelos de streetwear.</p>
-      `}
-    </main>
-    <div id="modal"></div>`;
-
-  document.querySelectorAll('[data-category]').forEach(btn => {
-    btn.addEventListener('click', () => renderHome(btn.dataset.category));
-  });
-  document.querySelectorAll('[data-color-open]').forEach(btn => {
-    btn.addEventListener('click', () => renderColor(btn.dataset.colorOpen));
-  });
-  if(currentCategory === 'anime') bindCatalogCards();
+function cartHTML(){
+ if(!cart.length)return '<section class="hero"><h1>Tu pedido</h1><p>Aún no agregaste modelos.</p><button class="primaryBtn" data-view="home">Explorar catálogo</button></section>';
+ return '<section class="hero"><h1>Tu pedido</h1><p>Combina tallas, diseños y colores.</p></section><section class="cartList">'+cart.map((item,i)=>{const p=products.find(x=>x.id===item.id);return '<article class="adminCard cartRow">'+(p?.back_url?'<img src="'+esc(safePhoto(p.back_thumb_url||p.back_url))+'" alt="">':'')+'<div><b>'+esc(p?label(p):item.name)+'</b><small>'+esc(item.color)+' · '+esc(item.size)+'</small>'+(!p||!p.stock||!p.sizes?.includes(item.size)?'<small>Confirmar disponibilidad</small>':'')+'<div class="folderTabs"><button data-delta="-1" data-index="'+i+'">−</button><b>'+item.qty+'</b><button data-delta="1" data-index="'+i+'">+</button><button data-remove="'+i+'">Quitar</button></div></div></article>'}).join('')+'<article class="adminCard"><h2>Total: '+money(price(count()))+'</h2><p>Ahorras '+money(count()*30-price(count()))+' · Envío no incluido.</p><label>Ciudad de destino<input id="city" maxlength="80" placeholder="Ej. Ica"></label><button class="whatsappBtn" data-checkout>Enviar pedido por WhatsApp</button><p class="muted">Pedido sujeto a confirmación de disponibilidad, precio y envío.</p></article></section>'
 }
-function renderColor(slug){
-  const group = groupBySlug(slug);
-  if (!group) return renderHome(currentCategory);
-  currentSlug = slug;
-  const models = group.models.filter(m => (m.category || 'streetwear') === currentCategory);
-  const categoryLabel = currentCategory === 'anime' ? 'ANIME' : 'STREETWEAR';
-
-  app.innerHTML = `
-    <header class="topbar">
-      <button class="backBtn" data-back type="button">‹ ${categoryLabel}</button>
-      <div class="headerTitle"><div class="brand">${group.color}</div><div class="sub">${categoryLabel} · MODELOS DISPONIBLES</div></div>
-    </header>
-    <main class="shell">
-      <section class="colorHeader">
-        <h1>${group.color}</h1>
-        <p>${models.length} ${models.length === 1 ? 'modelo disponible' : 'modelos disponibles'}</p>
-      </section>
-      <section class="modelGrid">
-        ${models.map(m => modelCard(group, m)).join('') || '<p class="empty">Aún no hay modelos cargados en esta colección.</p>'}
-      </section>
-    </main>
-    <div id="modal"></div>`;
-
-  bindColorView(group);
-}
-
-function modelCard(group, model){
-  const selected = selectedSizes.get(model.id) || model.sizes?.[0] || '';
-  return `<article class="modelCard">
-    <div class="photoPair">
-      ${photo(model.front, 'Frente', group)}
-      ${photo(model.back, 'Espalda', group)}
-    </div>
-    <div class="modelBody">
-      <div class="availability ${model.stock ? 'available' : 'soldout'}">
-        <span class="dot"></span>${model.stock ? 'Disponible' : 'Agotado'}
-      </div>
-      <div class="sizesTitle">Tallas disponibles</div>
-      <div class="sizes" data-model-sizes="${model.id}">
-        ${(model.sizes || []).map(s => `<button type="button" class="sizeBtn ${s === selected ? 'active' : ''}" data-size="${s}" data-model="${model.id}">${s}</button>`).join('')}
-      </div>
-      <button class="whatsappBtn" data-order="${model.id}" ${model.stock ? '' : 'disabled'} type="button">Pedir por WhatsApp</button>
-    </div>
-  </article>`;
-}
-
-function findGroupForModel(modelId){
-  return liveGroups.find(g => g.models.some(m => m.id === modelId));
-}
-
-function bindCatalogCards(group=null){
-  document.querySelector('[data-back]')?.addEventListener('click', () => renderHome(currentCategory));
-
-  document.querySelectorAll('[data-size]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      selectedSizes.set(btn.dataset.model, btn.dataset.size);
-      document.querySelectorAll(`[data-model-sizes="${btn.dataset.model}"] .sizeBtn`).forEach(x => x.classList.remove('active'));
-      btn.classList.add('active');
-    });
-  });
-
-  document.querySelectorAll('[data-order]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const productGroup = group || findGroupForModel(btn.dataset.order);
-      if(productGroup) sendWhatsApp(productGroup, btn.dataset.order);
-    });
-  });
-
-  document.querySelectorAll('[data-zoom]').forEach(btn => {
-    btn.addEventListener('click', () => openImage(btn.dataset.zoom, btn.dataset.label, btn.dataset.color || group?.color || 'LEGACY'));
-  });
-}
-
-function bindColorView(group){
-  bindCatalogCards(group);
-}
-function sendWhatsApp(group, modelId){
-  const model = group.models.find(m => m.id === modelId);
-  if (!model) return;
-  if (!SETTINGS.whatsapp) {
-    alert('El número de WhatsApp todavía no está configurado.');
-    return;
-  }
-  const size = selectedSizes.get(modelId) || model.sizes?.[0] || 'Consultar';
-  const photoUrl = asset(model.back || model.front || '');
-  const text = [
-    'Hola, quiero consultar por este polo de LEGACY.',
-    `Colección: ${currentCategory === 'anime' ? 'Anime' : 'Streetwear'}`,
-    `Color: ${group.color}`,
-    `Talla: ${size}`,
-    photoUrl ? `Foto del diseño (espalda): ${photoUrl}` : '',
-    '¿Está disponible?'
-  ].filter(Boolean).join('\n');
-  window.open(`https://wa.me/${SETTINGS.whatsapp}?text=${encodeURIComponent(text)}`, '_blank');
-}
-
-function openImage(src, label, color){
-  const modal = document.querySelector('#modal');
-  if (!modal) return;
-  modal.innerHTML = `<div class="overlay" data-close-overlay>
-    <section class="imageModal">
-      <button class="close" data-close type="button">×</button>
-      <img src="${src}" alt="${label} ${color}">
-      <div class="modalCaption">${color} · ${label}</div>
-    </section>
-  </div>`;
-  modal.querySelector('[data-close]')?.addEventListener('click', () => modal.innerHTML = '');
-  modal.querySelector('[data-close-overlay]')?.addEventListener('click', e => {
-    if (e.target.hasAttribute('data-close-overlay')) modal.innerHTML = '';
-  });
-}
-
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`).catch(() => {}));
-}
-
-await loadCatalog();
-renderHome();
+function modal(html){document.querySelector('#modal').innerHTML='<div class="overlay" data-close><section class="imageModal"><button class="close" data-close aria-label="Cerrar">×</button>'+html+'</section></div>'}
+function send(){if(!SETTINGS.whatsapp)return alert('WhatsApp aún no configurado.');const city=document.querySelector('#city')?.value.trim();if(!city)return alert('Indica tu ciudad de destino.');const lines=cart.map(i=>{const p=products.find(x=>x.id===i.id);return i.qty+' × '+(p?label(p):i.name)+' | '+i.code+' | '+i.color+' | '+i.size+(p?.back_url?' | '+p.back_url:'')});const msg=['Hola LEGACY, quiero confirmar este pedido:',...lines,'Cantidad: '+count(),'Subtotal: '+money(price(count())),'Ciudad: '+city,'¿Me confirmas disponibilidad y envío?'].join('\n');window.open('https://wa.me/'+SETTINGS.whatsapp+'?text='+encodeURIComponent(msg),'_blank','noopener')}
+app.addEventListener('click',async e=>{
+ const b=e.target.closest('button');if(!b){if(e.target.matches('.overlay[data-close]'))document.querySelector('#modal').innerHTML='';return}
+ const d=b.dataset;
+ if('view'in d){view=d.view;render();window.scrollTo(0,0)}
+ else if('category'in d){category=d.category;limit=12;render()}
+ else if('color'in d){color=d.color;limit=12;render()}
+ else if('new'in d){newOnly=!newOnly;limit=12;render()}
+ else if('retry'in d)load();
+ else if('more'in d){limit+=12;renderList()}
+ else if('size'in d){selections.set(d.id,d.size);renderList()}
+ else if('zoom'in d){modal('<img src="'+esc(d.zoom)+'" alt="Detalle del estampado">')}
+ else if('close'in d){document.querySelector('#modal').innerHTML=''}
+ else if('measures'in d){modal('<h2>Medidas de la prenda (cm)</h2><p>Medidas en plano, tolerancia ±1 cm.</p><table class="measure"><tr><th>Talla</th><th>Hombro</th><th>Ancho</th><th>Largo</th><th>Manga</th></tr>'+[['S',52,54,72.5,28],['M',53,55,76,29.5],['L',54,59,80,30],['XL',56,62,83,33]].map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</table>')}
+ else if('share'in d){const url=new URL(location.href);url.search='';url.searchParams.set('modelo',d.share);if(navigator.share){try{await navigator.share({title:'LEGACY',url:url.href})}catch{}}else{try{await navigator.clipboard.writeText(url.href);alert('Enlace copiado')}catch{prompt('Copia el enlace:',url.href)}}}
+ else if('add'in d){const p=products.find(x=>x.id===d.add),size=selections.get(d.add);if(!p?.stock||!p.sizes?.includes(size))return alert('Selecciona una talla disponible.');const item=cart.find(i=>i.id===p.id&&i.size===size);if(item)item.qty++;else cart.push({id:p.id,name:label(p),code:code(p),color:colors.get(p.color_slug).color,size,qty:1});saveCart();document.querySelectorAll('[data-view="cart"]').forEach(x=>x.textContent='Pedido ('+count()+') · '+money(price(count())));b.textContent='Agregado ✓';}
+ else if('remove'in d){cart.splice(Number(d.remove),1);saveCart();render()}
+ else if('delta'in d){const item=cart[Number(d.index)];item.qty=Math.max(1,Math.min(99,item.qty+Number(d.delta)));saveCart();render()}
+ else if('checkout'in d)send()
+});
+cart=cart.filter(i=>i&&typeof i.id==='string'&&Number.isSafeInteger(i.qty)&&i.qty>0&&i.qty<=99);
+await load();
+const shared=new URLSearchParams(location.search).get('modelo');if(shared){const p=products.find(x=>x.id===shared);if(p){query=code(p);render()}}
+if('serviceWorker'in navigator)navigator.serviceWorker.register(import.meta.env.BASE_URL+'sw.js').catch(()=>{});
