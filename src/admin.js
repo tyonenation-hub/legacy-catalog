@@ -18,7 +18,7 @@ function manageHTML(){
 }
 function render(){
  const nav='<nav class="categoryTabs" aria-label="Secciones del administrador" style="padding:0"><button type="button" data-section="publish" class="categoryTab '+(section==='publish'?'active':'')+'" aria-pressed="'+(section==='publish')+'">＋ Publicar modelo</button><button type="button" data-section="manage" class="categoryTab '+(section==='manage'?'active':'')+'" aria-pressed="'+(section==='manage')+'">Administrar modelos</button></nav>';
- root.innerHTML='<header class="topbar"><div><div class="brand">LEGACY</div><div class="sub">ADMINISTRACIÓN V2</div></div><button data-logout class="backBtn">Salir</button></header><main class="adminShell wide">'+nav+(!ready?'<p class="setupNotice">Ejecuta la migración V2 de Supabase antes de modificar modelos. Las fotografías actuales se conservan.</p>':'')+(section==='publish'?'<section class="adminCard" id="editor">'+formHTML()+'</section>':manageHTML())+'<p id="admin-status" role="status"></p></main>';
+ root.innerHTML='<header class="topbar"><div><div class="brand">LEGACY</div><div class="sub">ADMINISTRACIÓN V2.1</div></div><button data-logout class="backBtn">Salir</button></header><main class="adminShell wide">'+nav+(!ready?'<p class="setupNotice">Ejecuta la migración V2 de Supabase antes de modificar modelos. Las fotografías actuales se conservan.</p>':'')+(section==='publish'?'<section class="adminCard" id="editor">'+formHTML()+'</section>':manageHTML())+'<p id="admin-status" role="status"></p></main>';
  if(section==='publish')bindEditor();else rows();
 }
 function bindEditor(){
