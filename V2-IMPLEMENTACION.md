@@ -1,7 +1,7 @@
 # LEGACY Store V2 (rama de revisión)
 
 No desplegar a producción hasta comprobar la migración y el panel en un entorno de prueba.
-- Catálogo: 4 colores, colecciones, búsqueda, novedades, selección de talla, carrito y pedido WhatsApp.
+- Catálogo: Streetwear en 4 colores oficiales; Anime exclusivamente en negro. Los registros antiguos de otros colores no se eliminan. Incluye búsqueda, novedades, selección de talla, carrito y pedido WhatsApp.
 - Precio propuesto: docenas a 288, grupos de 4 a 100, unidades restantes a 30 soles. Revisar regla comercial antes de publicar.
 - Administración: carpetas virtuales por colección/color, selección múltiple, papelera recuperable sin borrado de archivos, nombres/códigos, etiqueta NUEVO automática 14 días o manual.
 - Nuevas fotos: versión WebP de máximo 1400 px + miniatura 480 px. Acción Optimizar fotos para modelos existentes; conserva los originales en Storage.

@@ -1,5 +1,5 @@
 import './style.css';
-import {COLOR_GROUPS,SETTINGS,esc,isNew,price,safePhoto} from './catalog.js';
+import {COLOR_GROUPS,SETTINGS,esc,isNew,price,safePhoto,colorsForCategory,allowedModel} from './catalog.js';
 import {supabase,supabaseConfigured} from './supabase.js';
 const app=document.querySelector('#app'), cacheKey='legacy-public-v2', cartKey='legacy-cart-v2';
 let products=[],category='all',color='all',query='',newOnly=false,limit=12,view='home',error='',loading=true;
@@ -9,7 +9,7 @@ const colors=new Map(COLOR_GROUPS.map(g=>[g.slug,g]));
 const label=p=>p.name||'Modelo '+p.id.slice(0,8);
 const code=p=>p.code||p.id.slice(0,8);
 const money=n=>'S/ '+n.toFixed(2);
-function clean(data){return data.filter(p=>colors.has(p.color_slug)&&!p.deleted_at)}
+function clean(data){return data.filter(p=>allowedModel(p.category||'streetwear',p.color_slug)&&!p.deleted_at)}
 function saveCart(){try{localStorage.setItem(cartKey,JSON.stringify(cart))}catch{}}
 function count(){return cart.reduce((n,p)=>n+p.qty,0)}
 async function load(){
@@ -33,7 +33,7 @@ function card(p){const id=esc(p.id),sizes=p.sizes||[],selected=selections.get(p.
 function filtered(){const q=query.trim().toLowerCase();return products.filter(p=>(category==='all'||(p.category||'streetwear')===category)&&(color==='all'||p.color_slug===color)&&(!newOnly||isNew(p))&&(!q||[label(p),code(p),colors.get(p.color_slug).color,p.category].some(v=>String(v||'').toLowerCase().includes(q))))}
 function renderList(){const el=document.querySelector('#model-list');if(!el)return;const list=filtered();el.innerHTML=list.slice(0,limit).map(card).join('')||'<p class="empty">'+(loading?'Cargando diseños…':error&&!products.length?'Catálogo temporalmente no disponible.':'No hay modelos con estos filtros.')+'</p>';document.querySelector('#more').hidden=list.length<=limit;document.querySelector('#results').textContent=list.length+' modelos'}
 function render(){
- app.innerHTML='<header class="topbar"><div><div class="brand">LEGACY</div><div class="sub">STREETWEAR · VISTE CON IDENTIDAD</div></div><button class="backBtn" data-view="'+(view==='cart'?'home':'cart')+'">'+(view==='cart'?'‹ Catálogo':'Pedido ('+count()+')')+'</button></header><main class="shell">'+(view==='cart'?cartHTML():'<section class="hero compactHero"><p class="eyebrow">LEGACY STORE</p><h1>Tu estilo. Tus reglas.</h1><p>Elige tus diseños, colores y tallas.</p><div class="offerGrid"><div><b>S/30</b><small>1 polo</small></div><div><b>S/100</b><small>4 polos</small></div><div><b>S/288</b><small>12 polos</small></div></div><small>Envíos desde Pisco · Costo según destino</small></section><div class="catalogControls"><input id="search" type="search" placeholder="Buscar diseño, color o código" value="'+esc(query)+'"><div class="folderTabs">'+[['all','Todos'],['streetwear','Streetwear'],['anime','Anime']].map(([v,n])=>'<button data-category="'+v+'" class="'+(category===v?'active':'')+'">'+n+'</button>').join('')+'</div><div class="swatches"><button data-color="all" class="'+(color==='all'?'active':'')+'">Todos</button>'+COLOR_GROUPS.map(g=>'<button data-color="'+g.slug+'" class="'+(color===g.slug?'active':'')+'"><i style="background:'+g.hex+'"></i>'+g.color+'</button>').join('')+'</div><button class="secondaryBtn '+(newOnly?'selectedNew':'')+'" data-new>Últimos lanzamientos '+(newOnly?'✓':'')+'</button><button class="secondaryBtn" data-measures>Guía de tallas</button></div>'+(error?'<div class="setupNotice" role="status">'+esc(error)+' <button data-retry>Reintentar</button></div>':'')+'<p id="results" class="results"></p><section id="model-list" class="modelGrid"></section><button class="secondaryBtn moreBtn" id="more" data-more>Ver más modelos</button>')+'</main><div id="modal"></div><nav class="bottomNav"><button data-view="home">Catálogo</button><button data-view="cart">Mi pedido · '+count()+' · '+money(price(count()))+'</button></nav>';
+ app.innerHTML='<header class="topbar"><div><div class="brand">LEGACY</div><div class="sub">STREETWEAR · VISTE CON IDENTIDAD</div></div><button class="backBtn" data-view="'+(view==='cart'?'home':'cart')+'">'+(view==='cart'?'‹ Catálogo':'Pedido ('+count()+')')+'</button></header><main class="shell">'+(view==='cart'?cartHTML():'<section class="hero compactHero"><p class="eyebrow">LEGACY STORE</p><h1>Tu estilo. Tus reglas.</h1><p>Elige tus diseños, colores y tallas.</p><div class="offerGrid"><div><b>S/30</b><small>1 polo</small></div><div><b>S/100</b><small>4 polos</small></div><div><b>S/288</b><small>12 polos</small></div></div><small>Envíos desde Pisco · Costo según destino</small></section><div class="catalogControls"><input id="search" type="search" placeholder="Buscar diseño, color o código" value="'+esc(query)+'"><div class="folderTabs">'+[['all','Todos'],['streetwear','Streetwear'],['anime','Anime']].map(([v,n])=>'<button data-category="'+v+'" class="'+(category===v?'active':'')+'">'+n+'</button>').join('')+'</div><div class="swatches"><button data-color="all" class="'+(color==='all'?'active':'')+'">Todos</button>'+colorsForCategory(category).map(g=>'<button data-color="'+g.slug+'" class="'+(color===g.slug?'active':'')+'"><i style="background:'+g.hex+'"></i>'+g.color+'</button>').join('')+'</div><button class="secondaryBtn '+(newOnly?'selectedNew':'')+'" data-new>Últimos lanzamientos '+(newOnly?'✓':'')+'</button><button class="secondaryBtn" data-measures>Guía de tallas</button></div>'+(error?'<div class="setupNotice" role="status">'+esc(error)+' <button data-retry>Reintentar</button></div>':'')+'<p id="results" class="results"></p><section id="model-list" class="modelGrid"></section><button class="secondaryBtn moreBtn" id="more" data-more>Ver más modelos</button>')+'</main><div id="modal"></div><nav class="bottomNav"><button data-view="home">Catálogo</button><button data-view="cart">Mi pedido · '+count()+' · '+money(price(count()))+'</button></nav>';
  renderList();const input=document.querySelector('#search');if(input)input.oninput=e=>{query=e.target.value;limit=12;renderList()};
 }
 function cartHTML(){
@@ -46,7 +46,7 @@ app.addEventListener('click',async e=>{
  const b=e.target.closest('button');if(!b){if(e.target.matches('.overlay[data-close]'))document.querySelector('#modal').innerHTML='';return}
  const d=b.dataset;
  if('view'in d){view=d.view;render();window.scrollTo(0,0)}
- else if('category'in d){category=d.category;limit=12;render()}
+ else if('category'in d){category=d.category;if(category==='anime')color='negro';else if(!allowedModel(category,color))color='all';limit=12;render()}
  else if('color'in d){color=d.color;limit=12;render()}
  else if('new'in d){newOnly=!newOnly;limit=12;render()}
  else if('retry'in d)load();

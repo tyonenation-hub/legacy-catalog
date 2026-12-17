@@ -10,7 +10,7 @@ create or replace function public.legacy_is_admin() returns boolean language sql
 revoke all on function public.legacy_is_admin() from public;
 grant execute on function public.legacy_is_admin() to authenticated;
 drop policy if exists "legacy authenticated read" on public.catalog_products;
-create policy "legacy authenticated read" on public.catalog_products for select to authenticated using (public.legacy_is_admin() or (deleted_at is null and color_slug in ('negro','blanco','arena','verde-militar')));
+create policy "legacy authenticated read" on public.catalog_products for select to authenticated using (public.legacy_is_admin() or (deleted_at is null and color_slug in ('negro','blanco','arena','verde-militar') and (coalesce(category,'streetwear') <> 'anime' or color_slug = 'negro')));
 drop policy if exists "catalog admin insert" on public.catalog_products;
 drop policy if exists "catalog admin update" on public.catalog_products;
 drop policy if exists "catalog admin delete" on public.catalog_products;
