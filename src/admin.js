@@ -1,226 +1,42 @@
 import './style.css';
-import { supabase, supabaseConfigured, PRODUCT_BUCKET } from './supabase.js';
-
-const root = document.querySelector('#admin-app');
-const CATEGORIES = [['streetwear','Streetwear'], ['anime','Anime']];
-const COLORS = [
-  ['negro','Negro'], ['blanco','Perla'], ['arena','Arena'], ['verde-militar','Verde militar'], ['rojo','Rojo'], ['azul-electrico','Azul eléctrico']
-];
-const ALL_SIZES = ['S','M','L','XL','XXL'];
-let editingId = null;
-let products = [];
-
-const esc = (v='') => String(v).replace(/[&<>'"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;'}[c]));
-
-function showSetup(){
-  root.innerHTML = `<main class="adminShell">
-    <section class="adminCard setupCard">
-      <div class="brand">LEGACY</div><div class="sub">CATALOG ADMIN</div>
-      <h1>Conecta Supabase</h1>
-      <p>Esta versión carga fotos y modelos directamente desde el celular, pero primero debes conectar tu proyecto Supabase una sola vez.</p>
-      <div class="adminSteps">
-        <div><b>1.</b> Crea un proyecto gratuito en Supabase.</div>
-        <div><b>2.</b> Ejecuta el archivo <code>supabase/schema.sql</code> en SQL Editor.</div>
-        <div><b>3.</b> Activa Email/Password en Authentication y crea tu usuario administrador.</div>
-        <div><b>4.</b> En GitHub agrega los secrets <code>VITE_SUPABASE_URL</code> y <code>VITE_SUPABASE_ANON_KEY</code>.</div>
-      </div>
-      <p class="muted">Después del nuevo deploy, este panel mostrará el inicio de sesión.</p>
-    </section>
-  </main>`;
+import {COLOR_GROUPS,SIZES,esc,isNew,safePhoto,colorsForCategory,allowedModel} from './catalog.js';
+import {supabase,supabaseConfigured,PRODUCT_BUCKET} from './supabase.js';
+const root=document.querySelector('#admin-app');
+let products=[],category='streetwear',color='negro',trash=false,search='',edit=null,ready=false,busy=false;
+const picked=new Set(), colors=new Map(COLOR_GROUPS.map(g=>[g.slug,g]));
+const cats=[['streetwear','Streetwear'],['anime','Anime']];
+function message(s){const el=document.querySelector('#admin-status');if(el)el.textContent=s;else alert(s)}
+function login(msg=''){root.innerHTML='<main class="adminShell"><section class="adminCard"><h1>LEGACY ADMIN</h1><p>'+esc(msg)+'</p><form id="login" class="adminForm"><label>Email<input name="email" type="email" required></label><label>Contraseña<input name="password" type="password" required></label><button class="primaryBtn">Entrar</button></form></section></main>';document.querySelector('#login').onsubmit=async e=>{e.preventDefault();const fd=new FormData(e.target);const {error}=await supabase.auth.signInWithPassword({email:fd.get('email'),password:fd.get('password')});if(error)login(error.message);else refresh()}}
+async function refresh(){
+ try{const all=[];for(let start=0;;start+=200){const {data,error}=await supabase.from('catalog_products').select('*').order('created_at',{ascending:false}).order('id').range(start,start+199);if(error)throw error;all.push(...data);if(data.length<200)break}
+ products=all;const probe=await supabase.from('catalog_products').select('id,deleted_at,front_thumb_url,back_thumb_url,name,code,new_mode').limit(1);ready=!probe.error;render()
+ }catch(e){root.innerHTML='<main class="adminShell"><section class="adminCard"><h1>Error de carga</h1><p>'+esc(e.message)+'</p><button id="retry">Reintentar</button></section></main>';document.querySelector('#retry').onclick=refresh}
 }
-
-function showLogin(message=''){
-  root.innerHTML = `<main class="adminShell">
-    <section class="adminCard loginCard">
-      <div class="brand">LEGACY</div><div class="sub">CATALOG ADMIN</div>
-      <h1>Administración</h1>
-      <p class="muted">Solo para cargar y actualizar modelos del catálogo.</p>
-      ${message ? `<div class="adminMessage error">${esc(message)}</div>` : ''}
-      <form id="login-form" class="adminForm">
-        <label>Email<input type="email" name="email" autocomplete="email" required></label>
-        <label>Contraseña<input type="password" name="password" autocomplete="current-password" required></label>
-        <button class="primaryBtn" type="submit">Entrar</button>
-      </form>
-    </section>
-  </main>`;
-  document.querySelector('#login-form')?.addEventListener('submit', login);
+function visible(){const q=search.toLowerCase();return products.filter(p=>Boolean(p.deleted_at)===trash&&(trash||((p.category||'streetwear')===category&&p.color_slug===color))&&(!q||[p.name,p.code,p.id].some(x=>String(x||'').toLowerCase().includes(q))))}
+function render(){
+ root.innerHTML='<header class="topbar"><div><div class="brand">LEGACY</div><div class="sub">ADMINISTRACIÓN V2</div></div><button data-logout class="backBtn">Salir</button></header><main class="adminShell wide">'+(!ready?'<p class="setupNotice">Ejecuta la migración V2 de Supabase antes de modificar modelos. Las fotografías actuales se conservan.</p>':'')+'<section class="adminCard"><h1>Carpetas de modelos</h1><div class="folderTabs">'+cats.map(([v,l])=>'<button data-cat="'+v+'" class="'+(!trash&&category===v?'active':'')+'">'+l+'</button>').join('')+'<button data-trash class="'+(trash?'active':'')+'">Papelera</button></div>'+(trash?'<p class="muted">Recupera modelos eliminados. Las fotografías no se borran automáticamente.</p>':'<div class="folderGrid">'+colorsForCategory(category).map(g=>'<button data-folder="'+g.slug+'" class="'+(color===g.slug?'active':'')+'"><span>📁 '+g.color+'</span><small>'+products.filter(p=>!p.deleted_at&&(p.category||'streetwear')===category&&p.color_slug===g.slug).length+' modelos</small></button>').join('')+'</div>')+'<input id="admin-search" type="search" placeholder="Buscar nombre o código" value="'+esc(search)+'"><div class="adminActions"><button data-all class="secondaryBtn">Seleccionar visibles</button><button data-clear class="secondaryBtn">Limpiar</button><button data-bulk class="secondaryBtn" '+(!ready?'disabled':'')+'>'+(trash?'Restaurar':'Enviar a papelera')+'</button></div><p id="selection" class="muted"></p><div id="rows" class="adminProductList"></div></section><section class="adminCard" id="editor">'+formHTML()+'</section><p id="admin-status" role="status"></p></main>';
+ document.querySelector('#admin-search').oninput=e=>{search=e.target.value;picked.clear();rows()};
+ bindEditor();rows()
 }
-
-async function login(e){
-  e.preventDefault();
-  const fd = new FormData(e.currentTarget);
-  const { error } = await supabase.auth.signInWithPassword({ email: fd.get('email'), password: fd.get('password') });
-  if (error) return showLogin(error.message);
-  await loadAdmin();
+function bindEditor(){
+ const form=document.querySelector('#product-form');form.onsubmit=save;
+ const collection=form.elements.category,choice=form.elements.color;
+ collection.onchange=()=>{
+  const previous=choice.value;
+  choice.innerHTML=colorsForCategory(collection.value).map(g=>'<option value="'+g.slug+'">'+g.color+'</option>').join('');
+  if(allowedModel(collection.value,previous))choice.value=previous;
+  else choice.value='negro';
+ };
 }
-
-async function logout(){
-  await supabase.auth.signOut();
-  showLogin();
+function formHTML(){
+ const p=edit||{},opts=(items,value)=>items.map(([v,l])=>'<option value="'+esc(v)+'" '+(v===value?'selected':'')+'>'+esc(l)+'</option>').join('');
+ return '<h2>'+(edit?'Editar modelo':'Publicar modelo')+'</h2><form id="product-form" class="adminForm"><label>Nombre<input name="name" maxlength="100" value="'+esc(p.name||'')+'" placeholder="Nombre del diseño"></label><label>Código<input name="code" maxlength="40" value="'+esc(p.code||'')+'" placeholder="Opcional"></label><label>Colección<select name="category">'+opts(cats,p.category||category)+'</select></label><label>Color<select name="color">'+opts(colorsForCategory(p.category||category).map(g=>[g.slug,g.color]),(p.category||category)==='anime'?'negro':p.color_slug||color)+'</select></label><div class="uploadGrid"><label class="uploadBox">Foto frontal<input type="file" name="front" accept="image/*"></label><label class="uploadBox">Foto posterior<input type="file" name="back" accept="image/*"></label></div><fieldset class="sizeField"><legend>Tallas</legend><div class="checkRow">'+SIZES.map(s=>'<label><input type="checkbox" name="sizes" value="'+s+'" '+((p.sizes||[]).includes(s)?'checked':'')+'>'+s+'</label>').join('')+'</div></fieldset><label>Etiqueta NUEVO<select name="new_mode">'+opts([['auto','Automática (14 días)'],['on','Siempre visible'],['off','Ocultar']],p.new_mode||'auto')+'</select></label><label class="toggleRow"><input name="stock" type="checkbox" '+(p.stock!==false?'checked':'')+'> Disponible</label><button class="primaryBtn" '+(!ready?'disabled':'')+'>'+(edit?'Guardar cambios':'Publicar')+'</button><button data-cancel type="button" class="secondaryBtn">Cancelar / limpiar</button></form>'
 }
-
-async function loadProducts(){
-  const { data, error } = await supabase.from('catalog_products').select('*').order('created_at', { ascending:false });
-  if (error) throw error;
-  products = data || [];
-}
-
-function adminPage(){
-  root.innerHTML = `<header class="topbar adminTopbar">
-    <div><div class="brand">LEGACY</div><div class="sub">CATALOG ADMIN</div></div>
-    <button class="backBtn" data-logout type="button">Salir</button>
-  </header>
-  <main class="adminShell wide">
-    <section class="adminCard">
-      <h1 id="form-title">Publicar modelo</h1>
-      <form id="product-form" class="adminForm">
-        <label>Colección
-          <select name="category" required>${CATEGORIES.map(([v,l]) => `<option value="${v}">${l}</option>`).join('')}</select>
-        </label>
-        <label>Color
-          <select name="color" required>${COLORS.map(([v,l]) => `<option value="${v}">${l}</option>`).join('')}</select>
-        </label>
-        <div class="uploadGrid">
-          <label class="uploadBox">Foto frontal<input type="file" name="front" accept="image/*"></label>
-          <label class="uploadBox">Foto posterior<input type="file" name="back" accept="image/*"></label>
-        </div>
-        <fieldset class="sizeField"><legend>Tallas disponibles</legend>
-          <div class="checkRow">${ALL_SIZES.map(s => `<label><input type="checkbox" name="sizes" value="${s}">${s}</label>`).join('')}</div>
-        </fieldset>
-        <label class="toggleRow"><input type="checkbox" name="stock" checked> Disponible</label>
-        <input type="hidden" name="edit-id">
-        <div class="adminActions">
-          <button class="primaryBtn" type="submit">Publicar modelo</button>
-          <button class="secondaryBtn hidden" id="cancel-edit" type="button">Cancelar edición</button>
-        </div>
-        <div id="form-status"></div>
-      </form>
-    </section>
-    <section class="adminCard">
-      <div class="adminListHead"><h2>Modelos publicados</h2><span>${products.length}</span></div>
-      <div class="adminProductList">
-        ${products.length ? products.map(productRow).join('') : '<p class="muted">Aún no hay modelos cargados.</p>'}
-      </div>
-    </section>
-  </main>`;
-
-  document.querySelector('[data-logout]')?.addEventListener('click', logout);
-  document.querySelector('#product-form')?.addEventListener('submit', saveProduct);
-  document.querySelector('#cancel-edit')?.addEventListener('click', resetForm);
-  document.querySelectorAll('[data-edit]').forEach(b => b.addEventListener('click', () => startEdit(b.dataset.edit)));
-  document.querySelectorAll('[data-toggle-stock]').forEach(b => b.addEventListener('click', () => toggleStock(b.dataset.toggleStock)));
-  document.querySelectorAll('[data-delete]').forEach(b => b.addEventListener('click', () => deleteProduct(b.dataset.delete)));
-}
-
-function productRow(p){
-  const color = COLORS.find(([v]) => v === p.color_slug)?.[1] || p.color_slug;
-  const category = CATEGORIES.find(([v]) => v === (p.category || 'streetwear'))?.[1] || 'Streetwear';
-  return `<article class="adminProductRow">
-    <div class="adminThumbPair">
-      ${p.front_url ? `<img src="${esc(p.front_url)}" alt="Frente">` : '<div></div>'}
-      ${p.back_url ? `<img src="${esc(p.back_url)}" alt="Espalda">` : '<div></div>'}
-    </div>
-    <div class="adminProductInfo">
-      <strong>${esc(category)} · ${esc(color)}</strong>
-      <span>${(p.sizes || []).join(' · ') || 'Sin tallas'}</span>
-      <small class="${p.stock ? 'availableText' : 'soldText'}">${p.stock ? 'Disponible' : 'Agotado'}</small>
-    </div>
-    <div class="adminRowActions">
-      <button data-edit="${p.id}" type="button">Editar</button>
-      <button data-toggle-stock="${p.id}" type="button">${p.stock ? 'Agotar' : 'Activar'}</button>
-      <button class="dangerBtn" data-delete="${p.id}" type="button">Eliminar</button>
-    </div>
-  </article>`;
-}
-
-function status(text, kind=''){
-  const el = document.querySelector('#form-status');
-  if (el) el.innerHTML = text ? `<div class="adminMessage ${kind}">${esc(text)}</div>` : '';
-}
-
-async function uploadFile(file, color, side, id){
-  if (!file) return null;
-  const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g,'');
-  const path = `${color}/${id}-${side}-${Date.now()}.${ext}`;
-  const { error } = await supabase.storage.from(PRODUCT_BUCKET).upload(path, file, { upsert:false, cacheControl:'3600' });
-  if (error) throw error;
-  return supabase.storage.from(PRODUCT_BUCKET).getPublicUrl(path).data.publicUrl;
-}
-
-async function saveProduct(e){
-  e.preventDefault();
-  const form = e.currentTarget;
-  const fd = new FormData(form);
-  const id = fd.get('edit-id') || crypto.randomUUID();
-  const category = fd.get('category') || 'streetwear';
-  const color = fd.get('color');
-  const sizes = fd.getAll('sizes');
-  if (!sizes.length) return status('Selecciona al menos una talla.', 'error');
-  const current = products.find(p => p.id === id);
-  if (!current && (!fd.get('front')?.size || !fd.get('back')?.size)) return status('Carga foto frontal y posterior.', 'error');
-  status('Subiendo imágenes…');
-  try {
-    const front = await uploadFile(fd.get('front'), color, 'front', id) || current?.front_url || '';
-    const back = await uploadFile(fd.get('back'), color, 'back', id) || current?.back_url || '';
-    const payload = { id, category, color_slug:color, front_url:front, back_url:back, sizes, stock:fd.get('stock') === 'on' };
-    const { error } = await supabase.from('catalog_products').upsert(payload);
-    if (error) throw error;
-    await loadProducts();
-    adminPage();
-  } catch(err){ status(err.message || 'No se pudo guardar.', 'error'); }
-}
-
-function startEdit(id){
-  const p = products.find(x => x.id === id); if (!p) return;
-  editingId = id;
-  const f = document.querySelector('#product-form');
-  f.elements['category'].value = p.category || 'streetwear';
-  f.elements['color'].value = p.color_slug;
-  f.elements['edit-id'].value = id;
-  f.elements['stock'].checked = !!p.stock;
-  f.querySelectorAll('input[name="sizes"]').forEach(x => x.checked = (p.sizes || []).includes(x.value));
-  document.querySelector('#form-title').textContent = 'Editar modelo';
-  f.querySelector('.primaryBtn').textContent = 'Guardar cambios';
-  document.querySelector('#cancel-edit').classList.remove('hidden');
-  window.scrollTo({top:0, behavior:'smooth'});
-}
-
-function resetForm(){ editingId = null; adminPage(); }
-
-async function toggleStock(id){
-  const p = products.find(x => x.id === id); if (!p) return;
-  const { error } = await supabase.from('catalog_products').update({stock:!p.stock}).eq('id', id);
-  if (error) return alert(error.message);
-  await loadProducts(); adminPage();
-}
-
-function extractObjectPath(url){
-  const marker = `/storage/v1/object/public/${PRODUCT_BUCKET}/`;
-  const i = url?.indexOf(marker);
-  return i >= 0 ? decodeURIComponent(url.slice(i + marker.length)) : null;
-}
-
-async function deleteProduct(id){
-  const p = products.find(x => x.id === id); if (!p) return;
-  if (!confirm('¿Eliminar este modelo del catálogo?')) return;
-  const paths = [extractObjectPath(p.front_url), extractObjectPath(p.back_url)].filter(Boolean);
-  if (paths.length) await supabase.storage.from(PRODUCT_BUCKET).remove(paths);
-  const { error } = await supabase.from('catalog_products').delete().eq('id', id);
-  if (error) return alert(error.message);
-  await loadProducts(); adminPage();
-}
-
-async function loadAdmin(){
-  try { await loadProducts(); adminPage(); }
-  catch(err){ root.innerHTML = `<main class="adminShell"><section class="adminCard"><h1>Error</h1><p>${esc(err.message)}</p></section></main>`; }
-}
-
-if (!supabaseConfigured || !supabase) {
-  showSetup();
-} else {
-  const { data:{ session } } = await supabase.auth.getSession();
-  if (session) await loadAdmin(); else showLogin();
-  supabase.auth.onAuthStateChange(async (_event, sessionNow) => {
-    if (sessionNow && !products.length) await loadAdmin();
-  });
-}
+function rows(){const el=document.querySelector('#rows');el.innerHTML=visible().map(p=>'<article class="adminProductRow"><label class="pickModel"><input type="checkbox" data-pick="'+esc(p.id)+'" '+(picked.has(p.id)?'checked':'')+'> Seleccionar</label><div class="adminThumbPair">'+['front','back'].map(s=>p[s+'_url']?'<img src="'+esc(safePhoto(p[s+'_thumb_url']||p[s+'_url']))+'" loading="lazy" alt="'+s+'">':'<div></div>').join('')+'</div><div class="adminProductInfo"><strong>'+esc(p.name||'Modelo '+p.id.slice(0,8))+'</strong><small>'+esc(p.code||p.id.slice(0,8))+' · '+esc((p.sizes||[]).join(' / '))+'</small><small>'+(p.stock?'Disponible':'Agotado')+(isNew(p)?' · NUEVO':'')+'</small></div><div class="adminRowActions">'+(trash?'<button data-restore="'+esc(p.id)+'">Restaurar</button>':'<button data-edit="'+esc(p.id)+'">Editar</button><button data-stock="'+esc(p.id)+'">'+(p.stock?'Agotar':'Activar')+'</button><button data-optimize="'+esc(p.id)+'" '+(!ready?'disabled':'')+'>Optimizar fotos</button><button class="dangerBtn" data-delete="'+esc(p.id)+'" '+(!ready?'disabled':'')+'>Papelera</button>')+'</div></article>').join('')||'<p class="muted">Carpeta vacía.</p>';document.querySelector('#selection').textContent=picked.size+' seleccionados';el.querySelectorAll('[data-pick]').forEach(x=>x.onchange=()=>{x.checked?picked.add(x.dataset.pick):picked.delete(x.dataset.pick);document.querySelector('#selection').textContent=picked.size+' seleccionados'})}
+async function resize(bitmap,max,q){const k=Math.min(1,max/Math.max(bitmap.width,bitmap.height)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(bitmap.width*k));c.height=Math.max(1,Math.round(bitmap.height*k));c.getContext('2d').drawImage(bitmap,0,0,c.width,c.height);return new Promise((res,rej)=>c.toBlob(b=>b?res(b):rej(Error('No se pudo comprimir')),'image/webp',q))}
+async function upload(file,cat,col,id,side,created){if(!file?.size)return null;const bitmap=await createImageBitmap(file);try{const prefix=cat+'/'+col+'/'+id+'/'+side+'-'+crypto.randomUUID();const put=async(blob,suffix)=>{const path=prefix+suffix+(blob.type==='image/webp'?'.webp':'.png');const {error}=await supabase.storage.from(PRODUCT_BUCKET).upload(path,blob,{contentType:blob.type,cacheControl:'31536000',upsert:false});if(error)throw error;created.push(path);return supabase.storage.from(PRODUCT_BUCKET).getPublicUrl(path).data.publicUrl};return {url:await put(await resize(bitmap,1400,.86),''),thumb:await put(await resize(bitmap,480,.78),'-thumb')}}finally{bitmap.close()}}
+async function save(e){e.preventDefault();if(busy||!ready)return;const fd=new FormData(e.target),sizes=fd.getAll('sizes');if(!allowedModel(fd.get('category'),fd.get('color')))return message('Anime solo está disponible en negro.');if(edit&&edit.color_slug!==fd.get('color')&&(!fd.get('front')?.size||!fd.get('back')?.size))return message('Si cambias el color, sube ambas fotos del color correcto.');if(!sizes.length)return message('Selecciona al menos una talla.');if(!edit&&(!fd.get('front')?.size||!fd.get('back')?.size))return message('Carga ambas fotos.');busy=true;const submit=e.target.querySelector('button:not([type=button])');submit.disabled=true;const created=[];let saved=false;try{const id=edit?.id||crypto.randomUUID(),cat=fd.get('category'),col=fd.get('color');message('Optimizando y subiendo imágenes…');const front=await upload(fd.get('front'),cat,col,id,'front',created),back=await upload(fd.get('back'),cat,col,id,'back',created);const payload={id,category:cat,color_slug:col,sizes,stock:fd.has('stock'),name:String(fd.get('name')||'').trim(),code:String(fd.get('code')||'').trim(),new_mode:fd.get('new_mode'),front_url:front?.url||edit?.front_url||'',back_url:back?.url||edit?.back_url||'',front_thumb_url:front?.thumb||edit?.front_thumb_url||'',back_thumb_url:back?.thumb||edit?.back_thumb_url||''};const {error}=await supabase.from('catalog_products').upsert(payload);if(error)throw error;saved=true;edit=null;category=cat;color=col;trash=false;await refresh();message('Modelo guardado.')}catch(err){if(!saved&&created.length)await supabase.storage.from(PRODUCT_BUCKET).remove(created);message(err.message)}finally{busy=false;submit.disabled=false}}
+async function change(ids,restore){if(!ready||busy||!ids.length)return;if(!confirm((restore?'¿Restaurar ':'¿Enviar a papelera ')+ids.length+' modelos?'))return;busy=true;try{const {error}=await supabase.from('catalog_products').update({deleted_at:restore?null:new Date().toISOString()}).in('id',ids);if(error)throw error;picked.clear();edit=null;await refresh()}catch(e){message(e.message)}finally{busy=false}}
+async function optimize(id){const p=products.find(x=>x.id===id);if(!p||busy||!ready)return;if(!confirm('¿Crear miniaturas y fotos optimizadas? Las imágenes anteriores se conservan.'))return;busy=true;const created=[];let saved=false;try{const patch={};for(const side of ['front','back']){const url=p[side+'_url'];if(!url||p[side+'_thumb_url'])continue;message('Optimizando '+side+'…');const response=await fetch(url);if(!response.ok)throw Error('No se pudo descargar la imagen');const result=await upload(await response.blob(),p.category||'streetwear',p.color_slug,p.id,side,created);patch[side+'_url']=result.url;patch[side+'_thumb_url']=result.thumb;}if(Object.keys(patch).length){const {error}=await supabase.from('catalog_products').update(patch).eq('id',id);if(error)throw error;}saved=true;await refresh();message('Fotos optimizadas.')}catch(e){if(!saved&&created.length)await supabase.storage.from(PRODUCT_BUCKET).remove(created);message(e.message)}finally{busy=false}}
+root.addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset;if(busy)return;if('logout'in d){await supabase.auth.signOut();products=[];edit=null;picked.clear();login()}else if('cat'in d){category=d.cat;if(category==='anime')color='negro';trash=false;picked.clear();render()}else if('folder'in d){color=d.folder;picked.clear();render()}else if('trash'in d){trash=true;picked.clear();render()}else if('all'in d){visible().forEach(p=>picked.add(p.id));rows()}else if('clear'in d){picked.clear();rows()}else if('bulk'in d)change([...picked],trash);else if('restore'in d)change([d.restore],true);else if('delete'in d)change([d.delete],false);else if('optimize'in d)optimize(d.optimize);else if('edit'in d){edit=products.find(p=>p.id===d.edit);document.querySelector('#editor').innerHTML=formHTML();bindEditor();document.querySelector('#editor').scrollIntoView({behavior:'smooth'})}else if('cancel'in d){edit=null;document.querySelector('#editor').innerHTML=formHTML();bindEditor()}else if('stock'in d){const p=products.find(x=>x.id===d.stock);const {error}=await supabase.from('catalog_products').update({stock:!p.stock}).eq('id',p.id);if(error)message(error.message);else refresh()}});
+if(!supabaseConfigured)root.innerHTML='<p>Conecta Supabase antes de administrar.</p>';else{const {data}=await supabase.auth.getSession();if(data.session)await refresh();else login()}
