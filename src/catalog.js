@@ -7,7 +7,7 @@ export const COLOR_GROUPS=[
 export const SIZES=['S','M','L','XL','XXL'];
 export const esc=(v='')=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 export const isNew=(p,now=Date.now())=>p.new_mode==='on'||(p.new_mode!=='off'&&Number.isFinite(Date.parse(p.created_at))&&now>=Date.parse(p.created_at)&&now-Date.parse(p.created_at)<14*86400000);
-export function price(n){if(!Number.isSafeInteger(n)||n<0)throw Error('Cantidad inválida');return Math.floor(n/12)*288+Math.floor(n%12/4)*100+(n%4)*30}
+export function price(n){if(!Number.isSafeInteger(n)||n<0)throw Error('Cantidad inválida');return Math.floor(n/4)*140+Math.floor((n%4)/2)*75+(n%2)*39}
 export function safePhoto(v){try{const u=new URL(v,location.href);return ['https:','http:'].includes(u.protocol)?u.href:''}catch{return ''}}
 
 // Regla comercial: Anime exclusivamente sobre polos negros.
